@@ -1,0 +1,16 @@
+# Site-structure guard: fails if the GSMArena-style legs (grouped specs,
+# /finder/, /compare/) or giscus user comments drop out of the deployed dist/.
+name: site-structure
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  site-structure:
+    name: site-structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check site structure
+        run: python3 tests/test_structure.py
