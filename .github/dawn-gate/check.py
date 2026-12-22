@@ -10,6 +10,7 @@ Usage: python3 check.py [repo-root]   (default: current directory)
 Exit code 0 = clean, 1 = violations found.
 """
 import os
+import re
 import sys
 
 # Per-repo configuration (baked in when this file was installed).
@@ -24,6 +25,10 @@ SECRET_EXEMPT_PATHS = ['src/indexnow.key']
 ALLOWED_DOTDIRS = {".git", ".github", ".githooks", ".well-known"} | set(EXTRA_ALLOWED_DOTDIRS)
 BANNED_DIRS = {".planning", "plans"}
 SECRET_EXEMPT = {".env.example", ".env.sample", ".env.template"}
+# "secret" anywhere in a name is a hit, except inside the ordinary words secretary,
+# secretaries, secretariat(s), secretarial (news slugs: "...-secretary-general.mp4").
+# Only the whole word is excused: "secretarykey.json" and "secretary-secret.json" still hit.
+SECRET_WORD = re.compile(r"secret(?!ar(?:y|ies|iats?|ial)(?![a-z]))")
 
 
 def md_allowed(rel_path):
@@ -49,7 +54,7 @@ def is_secret_name(base):
         return True
     if low.endswith(".pem") or low.endswith(".key"):
         return True
-    if "secret" in low or "credential" in low:
+    if SECRET_WORD.search(low) or "credential" in low:
         return True
     return False
 
