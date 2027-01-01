@@ -8,6 +8,7 @@ expectedFailure document a known product bug: once the bug is fixed they report
 Usage: python3 -m unittest discover -s tests   (stdlib only)
 """
 import contextlib
+import datetime
 import email.utils
 import html
 import io
@@ -128,6 +129,19 @@ class Rendering(unittest.TestCase):
         with mock.patch.object(build, "TONIGHT", None):
             self.assertNotIn('class="moon"', build.index_page())
             self.assertNotIn('class="moon"', build.tonight_page())
+
+    def test_tonight_data_reaches_both_pages(self):
+        t = {"date": "2031-02-03", "phase": "Waxing Test", "emoji": "M", "illumination_pct": 42, "tip": HOSTILE}
+        with mock.patch.object(build, "TONIGHT", t):
+            for page in (build.index_page(), build.tonight_page()):
+                self.assertIn('<span class="date">2031-02-03</span>', page)
+                self.assertIn('M <strong>Waxing Test</strong> — 42% illuminated', page)
+                self.assertIn(html.escape(HOSTILE, quote=True), page)
+
+    @unittest.expectedFailure
+    def test_tonight_highlights_cover_the_current_month(self):
+        # BUG: the months are typed into build.py and end at December 2026.
+        self.assertIn(f"<h2>{datetime.date.today():%B %Y}</h2>", build.tonight_page())
 
 
 class SourceData(unittest.TestCase):
@@ -286,6 +300,44 @@ class FullBuild(unittest.TestCase):
         # BUG: RSS 2.0 requires RFC 822 dates; feed() writes "2026-12-28".
         for e in ET.fromstring(self.read("feed.xml").encode()).findall(".//pubDate"):
             email.utils.parsedate_to_datetime(e.text)
+
+    def gear_links(self, url):
+        return re.findall(r'href="/gear/([^/"]+)/"', self.pages[url])
+
+    def test_category_pages_list_exactly_their_products(self):
+        for cat in build.CATS:
+            with self.subTest(cat):
+                want = {p["slug"] for p in build.PRODUCTS if p["category"] == cat}
+                self.assertTrue(want, "empty category page")
+                self.assertEqual(set(self.gear_links(f"/category/{cat}/")), want)
+
+    def test_home_page_links_every_product_category_and_guide(self):
+        home = self.pages["/"]
+        for url in ([f"/gear/{p['slug']}/" for p in build.PRODUCTS] + [f"/category/{c}/" for c in build.CATS]
+                    + [f"/guides/{g['slug']}/" for g in build.GUIDES]):
+            self.assertIn(f'href="{url}"', home)
+
+    def test_roundup_rank_order_and_item_list_match_the_picks(self):
+        for r in build.ROUNDUPS:
+            with self.subTest(r["slug"]):
+                url, want = f"/roundups/{r['slug']}/", [s for s, _v in r["picks"]]
+                self.assertEqual(list(dict.fromkeys(self.gear_links(url))), want)
+                items = json.loads(json_ld(self.pages[url])[0])["itemListElement"]
+                self.assertEqual([(i["position"], i["url"]) for i in items],
+                                 [(n, f"{build.BASE}/gear/{s}/") for n, s in enumerate(want, 1)])
+
+    def test_guides_publish_their_full_text(self):
+        for g in build.GUIDES:
+            with self.subTest(g["slug"]):
+                self.assertTrue(g["body_html"].strip())
+                self.assertIn(g["body_html"], self.pages[f"/guides/{g['slug']}/"])
+
+    def test_missing_indexnow_key_is_created_once_and_kept(self):
+        with tempfile.TemporaryDirectory() as src, mock.patch.object(build, "SRC", src), \
+                contextlib.redirect_stdout(io.StringIO()):
+            key = build.indexnow_key()
+            self.assertRegex(key, r"^[0-9a-f]{32}$")
+            self.assertEqual(build.indexnow_key(), key)
 
     def test_indexnow_key_file_and_robots(self):
         key = build.indexnow_key()

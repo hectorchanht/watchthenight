@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The inline page scripts: they parse, and Finder / Compare give right answers.
+"""The inline page scripts: they parse, Finder / Compare give right answers, and
+theme, comments and analytics behave.
 
 Runs the real scripts with the real product data in Node's vm module against a
 minimal fake DOM. Skipped when Node is not installed.
@@ -49,18 +50,75 @@ for (const step of job.steps || []) {
 console.log(JSON.stringify(out));
 """
 
+# The site-wide scripts (theme, comments, analytics) need events and the network
+# instead of form fields, so they get their own fake browser.
+# stdin: {scripts, store, noStorage, doNotTrack, beacon, path, steps}
+#   steps: "toggle" | "pagehide" | "hidden" | "optout" | {click: href}
+# stdout: {root, meta, store, sent, frame, giscus}
+BROWSER = r"""
+const vm = require('vm');
+const job = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const store = job.store || {}, root = {}, meta = {}, frame = [], sent = [], on = {}, giscus = [];
+const listen = (t, f) => { (on[t] ||= []).push(f); };
+const fire = (t, e) => (on[t] || []).forEach(f => f(e));
+const setter = o => ({setAttribute(k, v) { o[k] = v; }, getAttribute: k => o[k] ?? null});
+const ids = {
+  'meta-theme-color': setter(meta),
+  'theme-toggle': {addEventListener: (t, f) => listen('toggle', f)},
+  'giscus-root': {appendChild(s) { giscus.push({src: s.src, ...s.attrs}); }},
+};
+const document = {
+  documentElement: {...setter(root), lang: 'en'}, visibilityState: 'visible', addEventListener: listen,
+  getElementById: id => ids[id] || null,
+  createElement() { const attrs = {}; return {attrs, ...setter(attrs)}; },
+  querySelector: q => q === 'iframe.giscus-frame'
+    ? {contentWindow: {postMessage: (m, origin) => frame.push([m, origin])}} : null,
+};
+const blocked = () => { throw new Error('storage blocked'); };
+const localStorage = job.noStorage ? {getItem: blocked, setItem: blocked, removeItem: blocked} : {
+  getItem: k => store[k] ?? null, setItem(k, v) { store[k] = String(v); }, removeItem(k) { delete store[k]; }};
+// As in a browser, window is the global object.
+const window = {
+  innerWidth: 320, addEventListener: listen, document, localStorage, URL, setInterval: () => 1, clearInterval() {},
+  location: {pathname: job.path || '/', href: 'https://watchthenight.com' + (job.path || '/'), host: 'watchthenight.com'},
+  Blob: function (parts) { this.body = parts.join(''); },
+  navigator: {doNotTrack: job.doNotTrack || null, sendBeacon(url, blob) {
+    if (job.beacon === false) return false;
+    sent.push({via: 'beacon', url, body: JSON.parse(blob.body)}); return true; }},
+  fetch(url, o) { sent.push({via: 'fetch', url, body: JSON.parse(o.body)}); return Promise.resolve(); },
+};
+window.window = window;
+const ctx = vm.createContext(window);
+for (const s of job.scripts) vm.runInContext(s, ctx);
+for (const step of job.steps || []) {
+  if (step === 'hidden') { document.visibilityState = 'hidden'; fire('visibilitychange'); }
+  else if (step === 'optout') window.DA.setOptOut(true);
+  else if (step.click) fire('click', {target: {getAttribute: () => null, parentNode: null, closest: () => ({href: step.click})}});
+  else fire(step);
+}
+console.log(JSON.stringify({root, meta, store, sent, frame, giscus}));
+"""
+
 
 def script_body(tag):
     return re.search(r"<script>(.*)</script>", tag, re.S).group(1)
 
 
-def run_page(page, script, data_id, **job):
-    data = re.search(rf'id="{data_id}">(.*?)</script>', page, re.S).group(1)
-    job.update(script=script_body(script), data={data_id: data})
-    res = subprocess.run([NODE, "-e", HARNESS], input=json.dumps(job), capture_output=True, text=True, timeout=60)
+def run_node(harness, job):
+    res = subprocess.run([NODE, "-e", harness], input=json.dumps(job), capture_output=True, text=True, timeout=60)
     if res.returncode:
         raise AssertionError(res.stderr)
     return json.loads(res.stdout)
+
+
+def run_page(page, script, data_id, **job):
+    data = re.search(rf'id="{data_id}">(.*?)</script>', page, re.S).group(1)
+    job.update(script=script_body(script), data={data_id: data})
+    return run_node(HARNESS, job)
+
+
+def browse(*tags, **job):
+    return run_node(BROWSER, {"scripts": [script_body(t) for t in tags], **job})
 
 
 @unittest.skipUnless(NODE, "needs node")
@@ -166,6 +224,99 @@ class Compare(unittest.TestCase):
             row = f'class="rowlabel">{build.esc(key)}</th>'
             self.assertIn(row, before["els"]["cmp-table"]["html"])
             self.assertNotIn(row, after["els"]["cmp-table"]["html"])
+
+
+@unittest.skipUnless(NODE, "needs node")
+class Theme(unittest.TestCase):
+    DARK, LIGHT = "#05070f", "#fbfbfe"
+
+    def test_saved_theme_is_applied_before_paint(self):
+        for saved, want, colour in ((None, "dark", self.DARK), ("dark", "dark", self.DARK), ("light", "light", self.LIGHT)):
+            with self.subTest(saved):
+                got = browse(build.THEME_HEAD_SCRIPT, store={"wtn-theme": saved} if saved else {})
+                self.assertEqual((got["root"]["data-theme"], got["meta"]["content"]), (want, colour))
+
+    def test_toggle_flips_and_remembers(self):
+        scripts = (build.THEME_HEAD_SCRIPT, build.THEME_SCRIPT)
+        once = browse(*scripts, steps=["toggle"])
+        self.assertEqual((once["root"]["data-theme"], once["meta"]["content"], once["store"]["wtn-theme"]),
+                         ("light", self.LIGHT, "light"))
+        self.assertEqual(browse(*scripts, steps=["toggle", "toggle"])["store"]["wtn-theme"], "dark")
+
+    def test_works_when_storage_is_blocked(self):
+        got = browse(build.THEME_HEAD_SCRIPT, build.THEME_SCRIPT, noStorage=True, steps=["toggle"])
+        self.assertEqual(got["root"]["data-theme"], "light")
+
+
+@unittest.skipUnless(NODE, "needs node")
+class Comments(unittest.TestCase):
+    def test_loads_the_configured_discussion_category(self):
+        (script,) = browse(build.giscus_block())["giscus"]
+        g = build.SITE["giscus"]
+        self.assertEqual(script["src"], "https://giscus.app/client.js")
+        self.assertEqual((script["data-repo-id"], script["data-category-id"]), (g["repo_id"], g["category_id"]))
+        # pathname mapping ties a thread to its page; a change orphans every old comment.
+        self.assertEqual(script["data-mapping"], "pathname")
+
+    def test_comments_follow_the_site_theme(self):
+        self.assertEqual(browse(build.giscus_block())["giscus"][0]["data-theme"], "transparent_dark")
+        self.assertEqual(browse(build.giscus_block(), store={"wtn-theme": "light"})["giscus"][0]["data-theme"], "light")
+        got = browse(build.THEME_HEAD_SCRIPT, build.THEME_SCRIPT, build.giscus_block(), steps=["toggle"])
+        self.assertEqual(got["frame"], [[{"giscus": {"setConfig": {"theme": "light"}}}, "https://giscus.app"]])
+
+
+@unittest.skipUnless(NODE, "needs node")
+class Analytics(unittest.TestCase):
+    def track(self, *steps, **job):
+        got = browse(build.ANALYTICS_SCRIPT, steps=list(steps), **job)
+        return [e for request in got["sent"] for e in request["body"]["batch"]], got
+
+    def test_pageview_is_sent_when_the_tab_is_hidden(self):
+        events, got = self.track("hidden", path="/finder/")
+        self.assertEqual([e["event"] for e in events], ["session_start", "pageview"])
+        props = events[1]["properties"]
+        self.assertEqual((props["game"], props["product_type"], props["page"]), ("watchthenight", "site", "/finder/"))
+        self.assertEqual(got["sent"][0]["url"], "https://us.i.posthog.com/batch/")
+        self.assertTrue(got["sent"][0]["body"]["api_key"])
+        self.assertEqual(events[0]["distinct_id"], got["store"]["dawn-anon-id"])
+
+    def test_shop_click_sends_the_host_only(self):
+        events, _ = self.track({"click": build.amazon_url("test scope")}, {"click": "https://watchthenight.com/about/"}, "hidden")
+        outbound = [e["properties"]["dest"] for e in events if e["event"] == "outbound"]
+        self.assertEqual(outbound, ["www.amazon.com"], "internal links are not outbound")
+
+    @unittest.expectedFailure
+    def test_leaving_the_page_sends_what_is_still_queued(self):
+        # BUG: endSession() sets enabled=false and then calls flush(), which
+        # returns at once when disabled. session_end is never sent, and events
+        # since the last 5 s timer are lost unless the tab was hidden first.
+        events, _ = self.track({"click": "https://shop.example/"}, "pagehide")
+        self.assertEqual([e["event"] for e in events[-2:]], ["outbound", "session_end"])
+
+    def test_fetch_is_the_fallback_when_the_beacon_is_refused(self):
+        _events, got = self.track("hidden", beacon=False)
+        self.assertEqual([r["via"] for r in got["sent"]], ["fetch"])
+
+    def test_do_not_track_and_opt_out_send_nothing(self):
+        for job in ({"doNotTrack": "1"}, {"store": {"dawn-analytics-off": "1"}}):
+            with self.subTest(job):
+                events, got = self.track({"click": "https://shop.example/"}, "hidden", "pagehide", **job)
+                self.assertEqual(events, [])
+                self.assertNotIn("dawn-anon-id", got["store"])
+
+    def test_opting_out_stops_events_and_forgets_the_id(self):
+        events, got = self.track("optout", {"click": "https://shop.example/"}, "hidden", "pagehide")
+        self.assertEqual(events[-1]["event"], "analytics_optout")
+        self.assertEqual(got["store"]["dawn-analytics-off"], "1")
+        self.assertNotIn("dawn-anon-id", got["store"])
+
+    @unittest.expectedFailure
+    def test_some_element_can_fire_cta_click(self):
+        # BUG: the script reports cta_click for [data-cta], but no page has one,
+        # so the event can never be sent.
+        pages = build.index_page() + build.product_page(build.PRODUCTS[0]) + build.roundup_page(build.ROUNDUPS[0])
+        markup = re.sub(r"<script.*?</script>", "", pages, flags=re.S)
+        self.assertIn("data-cta=", markup)
 
 
 if __name__ == "__main__":
