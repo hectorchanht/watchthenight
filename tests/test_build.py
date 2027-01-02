@@ -352,9 +352,7 @@ class FullBuild(SiteChecks, unittest.TestCase):
             build.build()
         cls.load_pages(dist)
 
-    @unittest.expectedFailure
     def test_feed_dates_are_valid_rss_dates(self):
-        # BUG: RSS 2.0 requires RFC 822 dates; feed() writes "2026-12-28".
         for e in ET.fromstring(self.read("feed.xml").encode()).findall(".//pubDate"):
             email.utils.parsedate_to_datetime(e.text)
 

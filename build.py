@@ -10,6 +10,7 @@ Retailer URLs starting with 'TODO:' are hidden entirely — never rendered as
 'link coming soon' placeholders (Hector: never show upcoming links).
 """
 import datetime
+import email.utils
 import html
 import json
 import os
@@ -22,6 +23,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "src")
 DIST = os.path.join(ROOT, "dist")
 TODAY = datetime.date.today().isoformat()
+RSS_DATE = email.utils.format_datetime(datetime.datetime.fromisoformat(TODAY + "T00:00:00+00:00"))
 
 
 def load(name):
@@ -1057,7 +1059,7 @@ def feed():
     <link>{BASE}/gear/{p['slug']}/</link>
     <guid>{BASE}/gear/{p['slug']}/</guid>
     <description>{esc(p['blurb'])}</description>
-    <pubDate>{TODAY}</pubDate>
+    <pubDate>{RSS_DATE}</pubDate>
   </item>
 """ for p in PRODUCTS
     )
@@ -1067,7 +1069,7 @@ def feed():
     <link>{BASE}/guides/{g['slug']}/</link>
     <guid>{BASE}/guides/{g['slug']}/</guid>
     <description>{esc(g['description'])}</description>
-    <pubDate>{TODAY}</pubDate>
+    <pubDate>{RSS_DATE}</pubDate>
   </item>
 """ for g in GUIDES
     )
@@ -1077,7 +1079,7 @@ def feed():
     <link>{BASE}/roundups/{r['slug']}/</link>
     <guid>{BASE}/roundups/{r['slug']}/</guid>
     <description>{esc(r['description'])}</description>
-    <pubDate>{TODAY}</pubDate>
+    <pubDate>{RSS_DATE}</pubDate>
   </item>
 """ for r in ROUNDUPS
     )
