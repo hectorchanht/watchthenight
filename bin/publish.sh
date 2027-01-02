@@ -14,7 +14,11 @@ python3 -B tonight.py
 python3 -B build.py
 python3 -B .github/dawn-gate/check.py .
 python3 -B tests/test_structure.py
-python3 -B -m unittest discover -s tests
+pids=()
+for t in tests/test_*.py; do  # side by side: one after another is too slow on a busy host
+  [ "$t" = tests/test_structure.py ] || { python3 -B -m unittest "$t" & pids+=($!); }
+done
+for p in "${pids[@]}"; do wait "$p"; done  # the first red one stops here
 
 git add -A dist src/tonight.json src/indexnow.key
 if git diff --cached --quiet; then
