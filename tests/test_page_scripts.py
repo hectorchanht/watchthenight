@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -53,12 +54,14 @@ console.log(JSON.stringify(out));
 # The site-wide scripts (theme, comments, analytics) need events and the network
 # instead of form fields, so they get their own fake browser.
 # stdin: {scripts, store, noStorage, doNotTrack, beacon, path, steps}
-#   steps: "toggle" | "pagehide" | "hidden" | "optout" | {click: href}
-# stdout: {root, meta, store, sent, frame, giscus}
+#   steps: "toggle" | "pagehide" | "hidden" | "optout" | "timer" | "clear" | {click: href} | {tick: slug}
+#   boxes: slugs that have a compare checkbox; {tick} flips one, "clear" presses the tray's clear button
+# stdout: {root, meta, store, sent, frame, giscus, tray, checked}
 BROWSER = r"""
 const vm = require('vm');
 const job = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const store = job.store || {}, root = {}, meta = {}, frame = [], sent = [], on = {}, giscus = [];
+const store = job.store || {}, root = {}, meta = {}, frame = [], sent = [], on = {}, giscus = [], timers = [];
+const tray = {html: '', shown: false}, boxes = (job.boxes || []).map(slug => ({checked: false, dataset: {slug}}));
 const listen = (t, f) => { (on[t] ||= []).push(f); };
 const fire = (t, e) => (on[t] || []).forEach(f => f(e));
 const setter = o => ({setAttribute(k, v) { o[k] = v; }, getAttribute: k => o[k] ?? null});
@@ -70,7 +73,14 @@ const ids = {
 const document = {
   documentElement: {...setter(root), lang: 'en'}, visibilityState: 'visible', addEventListener: listen,
   getElementById: id => ids[id] || null,
-  createElement() { const attrs = {}; return {attrs, ...setter(attrs)}; },
+  createElement() {
+    const attrs = {};
+    return {attrs, ...setter(attrs), set innerHTML(h) { tray.html = h; on.clear = []; },
+      classList: {add() { tray.shown = true; }, remove() { tray.shown = false; }},
+      querySelector: q => tray.html.includes('class="' + q.slice(1) + '"')
+        ? {addEventListener: (t, f) => listen('clear', f)} : null};
+  },
+  body: {appendChild() {}}, querySelectorAll: () => boxes,
   querySelector: q => q === 'iframe.giscus-frame'
     ? {contentWindow: {postMessage: (m, origin) => frame.push([m, origin])}} : null,
 };
@@ -79,7 +89,7 @@ const localStorage = job.noStorage ? {getItem: blocked, setItem: blocked, remove
   getItem: k => store[k] ?? null, setItem(k, v) { store[k] = String(v); }, removeItem(k) { delete store[k]; }};
 // As in a browser, window is the global object.
 const window = {
-  innerWidth: 320, addEventListener: listen, document, localStorage, URL, setInterval: () => 1, clearInterval() {},
+  innerWidth: 320, addEventListener: listen, document, localStorage, URL, setInterval: f => timers.push(f), clearInterval() {},
   location: {pathname: job.path || '/', href: 'https://watchthenight.com' + (job.path || '/'), host: 'watchthenight.com'},
   Blob: function (parts) { this.body = parts.join(''); },
   navigator: {doNotTrack: job.doNotTrack || null, sendBeacon(url, blob) {
@@ -93,10 +103,17 @@ for (const s of job.scripts) vm.runInContext(s, ctx);
 for (const step of job.steps || []) {
   if (step === 'hidden') { document.visibilityState = 'hidden'; fire('visibilitychange'); }
   else if (step === 'optout') window.DA.setOptOut(true);
+  else if (step === 'timer') timers.forEach(f => f());
+  else if (step.tick) {
+    const box = boxes.find(b => b.dataset.slug === step.tick);
+    box.checked = !box.checked;
+    fire('change', {target: {closest: () => box}});
+  }
   else if (step.click) fire('click', {target: {getAttribute: () => null, parentNode: null, closest: () => ({href: step.click})}});
   else fire(step);
 }
-console.log(JSON.stringify({root, meta, store, sent, frame, giscus}));
+const checked = boxes.filter(b => b.checked).map(b => b.dataset.slug);
+console.log(JSON.stringify({root, meta, store, sent, frame, giscus, tray, checked}));
 """
 
 
@@ -141,6 +158,48 @@ class Syntax(unittest.TestCase):
         self.check(build.COMPARE_TRAY_SCRIPT)
 
 
+HOSTILE = "<img src=x onerror=alert(1)>"
+
+
+def hostile_product():
+    """A real product whose every text field is markup, with no price."""
+    return {**build.PRODUCTS[0], "name": HOSTILE, "tagline": HOSTILE, "pros": [HOSTILE], "cons": [HOSTILE],
+            "specs": {HOSTILE: HOSTILE}, "price_usd": None}
+
+
+@unittest.skipUnless(NODE, "needs node")
+class CompareTray(unittest.TestCase):
+    """The tray script does not parse today (see Syntax). Its logic is tested with
+    that one typo repaired; once the product is fixed the repair changes nothing."""
+
+    SCRIPT = build.COMPARE_TRAY_SCRIPT.replace("</a>'<button", "</a>'+'<button")
+
+    def tray(self, *steps, saved=None):
+        store = {"wtn-cmp": json.dumps(saved)} if saved is not None else {}
+        got = browse(self.SCRIPT, boxes=list("pqrs"), store=store, steps=list(steps))
+        return got, json.loads(got["store"].get("wtn-cmp", "[]"))
+
+    def test_appears_at_two_picks_with_a_link_compare_page_reads(self):
+        one, _ = self.tray({"tick": "p"})
+        self.assertFalse(one["tray"]["shown"])
+        two, saved = self.tray({"tick": "p"}, {"tick": "q"})
+        self.assertTrue(two["tray"]["shown"])
+        self.assertIn('href="/compare/?a=p&b=q"', two["tray"]["html"])
+        self.assertEqual(saved, ["p", "q"])
+
+    def test_fourth_pick_is_refused_and_unticked(self):
+        got, saved = self.tray(*({"tick": x} for x in "pqrs"))
+        self.assertEqual((saved, got["checked"]), (["p", "q", "r"], ["p", "q", "r"]))
+
+    def test_unticking_removes_the_pick_and_hides_the_tray(self):
+        got, saved = self.tray({"tick": "q"}, saved=["p", "q"])
+        self.assertEqual((saved, got["checked"], got["tray"]["shown"]), (["p"], ["p"], False))
+
+    def test_clear_empties_the_selection(self):
+        got, saved = self.tray("clear", saved=["p", "q"])
+        self.assertEqual((saved, got["checked"], got["tray"]["shown"]), ([], [], False))
+
+
 @unittest.skipUnless(NODE, "needs node")
 class Finder(unittest.TestCase):
     def find(self, *steps):
@@ -175,6 +234,15 @@ class Finder(unittest.TestCase):
         slugs, _ = self.find({"f-cat": {"value": "all"}, "f-goto": {"checked": True}})
         self.assertIn("celestron-nexstar-8se", slugs)
         self.assertNotIn("celestron-cometron-7x50", slugs)
+
+    def test_product_text_is_escaped_and_a_missing_price_is_left_out(self):
+        with mock.patch.object(build, "PRODUCTS", [hostile_product(), build.PRODUCTS[1]]):
+            slugs, els = self.find({"f-cat": {"value": "all"}})
+        self.assertEqual(slugs[-1], build.PRODUCTS[0]["slug"], "unknown price sorts last")
+        shown = els["f-results"]["html"]
+        self.assertNotIn(HOSTILE, shown)
+        self.assertIn("&lt;img src=x", shown)
+        self.assertEqual(shown.count('class="price"'), 1)
 
     def test_no_match_message(self):
         slugs, els = self.find({"f-cat": {"value": "all"}, "f-price": {"value": "0"}})
@@ -216,6 +284,15 @@ class Compare(unittest.TestCase):
         self.assertEqual(self.picked(saved), [self.B, self.A, ""])
         broken = self.compare(saved="{not json")[0]
         self.assertFalse(broken["els"]["cmp-table"]["hidden"], "default pair must exist in products.json")
+
+    def test_product_text_is_escaped_and_a_missing_price_is_a_dash(self):
+        bad = hostile_product()
+        with mock.patch.object(build, "PRODUCTS", [bad, build.PRODUCTS[1]]):
+            snap = self.compare(search=f"?a={bad['slug']}&b={build.PRODUCTS[1]['slug']}")[0]
+        shown = snap["els"]["cmp-table"]["html"]
+        self.assertNotIn(HOSTILE, shown)
+        self.assertIn("&lt;img src=x", shown)
+        self.assertIn("<strong>\u2014</strong>", shown)
 
     def test_differences_only_hides_equal_rows(self):
         specs = build.product_by_slug(self.A)["specs"]
@@ -292,6 +369,19 @@ class Analytics(unittest.TestCase):
         # since the last 5 s timer are lost unless the tab was hidden first.
         events, _ = self.track({"click": "https://shop.example/"}, "pagehide")
         self.assertEqual([e["event"] for e in events[-2:]], ["outbound", "session_end"])
+
+    def test_queue_is_sent_by_the_timer_and_at_ten_events_but_never_twice(self):
+        _events, got = self.track("timer", "timer", "hidden")
+        self.assertEqual(len(got["sent"]), 1)
+        events, _ = self.track(*[{"click": "https://shop.example/"}] * 8)
+        self.assertEqual(len(events), 10)
+
+    def test_second_visit_keeps_the_id_and_reports_the_gap(self):
+        events, got = self.track("hidden", store={"dawn-anon-id": "old-id", "dawn-last-visit": "1"})
+        self.assertEqual([e["event"] for e in events], ["session_start", "return_visit", "pageview"])
+        self.assertEqual({e["distinct_id"] for e in events}, {"old-id"})
+        self.assertTrue(events[0]["properties"]["is_returning"])
+        self.assertGreater(events[1]["properties"]["days_since_last"], 20000)
 
     def test_fetch_is_the_fallback_when_the_beacon_is_refused(self):
         _events, got = self.track("hidden", beacon=False)

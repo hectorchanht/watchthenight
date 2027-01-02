@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -206,6 +207,16 @@ class SqlSeed(unittest.TestCase):
         self.assertEqual(len(rows), len(want))
         self.assertEqual(set(rows), want)
 
+    def test_command_line_prints_the_seed_and_does_not_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(os.path.join(ROOT, "build.py"), tmp)
+            shutil.copytree(os.path.join(ROOT, "src"), os.path.join(tmp, "src"))
+            res = subprocess.run([sys.executable, "-B", "build.py", "--dump-sql"], cwd=tmp,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "dist")))
+        self.assertEqual(res.stdout, self.seed())
+
     def test_quotes_and_missing_price(self):
         name = "O'Brien'); DROP TABLE gear_picks;--"
         with mock.patch.object(build, "PRODUCTS", [product(name=name, price_usd=None)]):
@@ -215,18 +226,17 @@ class SqlSeed(unittest.TestCase):
         self.assertEqual(db.execute("SELECT product_name, price_cents FROM gear_picks").fetchall(), [(name, None)])
 
 
-class FullBuild(unittest.TestCase):
+class SiteChecks:
+    """What any complete dist/ must satisfy; run on a fresh build and on the shipped one."""
+
+    amazon_tag = build.AMAZON_TAG
+
     @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory(prefix="wtn-build-")
-        cls.addClassCleanup(tmp.cleanup)
-        cls.dist = os.path.join(tmp.name, "dist")
-        with mock.patch.object(build, "DIST", cls.dist), contextlib.redirect_stdout(io.StringIO()):
-            build.build()
-        cls.pages = {}
-        for d, _dirs, files in os.walk(cls.dist):
+    def load_pages(cls, dist):
+        cls.dist, cls.pages = dist, {}
+        for d, _dirs, files in os.walk(dist):
             if "index.html" in files:
-                rel = os.path.relpath(d, cls.dist).replace(os.sep, "/")
+                rel = os.path.relpath(d, dist).replace(os.sep, "/")
                 url = "/" if rel == "." else f"/{rel}/"
                 cls.pages[url] = cls.read(os.path.join(d, "index.html"))
 
@@ -271,7 +281,7 @@ class FullBuild(unittest.TestCase):
         for url, page in self.pages.items():
             for link in re.findall(r'href="(https://www\.amazon\.com/[^"]+)"', page):
                 found += 1
-                self.assertEqual(parse_qs(urlsplit(html.unescape(link)).query)["tag"], [build.AMAZON_TAG], url)
+                self.assertEqual(parse_qs(urlsplit(html.unescape(link)).query)["tag"], [self.amazon_tag], url)
         self.assertGreater(found, 0)
 
     def test_json_ld_matches_the_product(self):
@@ -294,12 +304,6 @@ class FullBuild(unittest.TestCase):
             url = f"{build.BASE}/gear/{p['slug']}/"
             self.assertIn(url, links)
             self.assertIn(url, llms)
-
-    @unittest.expectedFailure
-    def test_feed_dates_are_valid_rss_dates(self):
-        # BUG: RSS 2.0 requires RFC 822 dates; feed() writes "2026-12-28".
-        for e in ET.fromstring(self.read("feed.xml").encode()).findall(".//pubDate"):
-            email.utils.parsedate_to_datetime(e.text)
 
     def gear_links(self, url):
         return re.findall(r'href="/gear/([^/"]+)/"', self.pages[url])
@@ -332,17 +336,34 @@ class FullBuild(unittest.TestCase):
                 self.assertTrue(g["body_html"].strip())
                 self.assertIn(g["body_html"], self.pages[f"/guides/{g['slug']}/"])
 
+    def test_indexnow_key_file_and_robots(self):
+        key = build.indexnow_key()
+        self.assertEqual(self.read(f"{key}.txt"), key)
+        self.assertIn(f"Sitemap: {build.BASE}/sitemap.xml", self.read("robots.txt"))
+
+
+class FullBuild(SiteChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix="wtn-build-")
+        cls.addClassCleanup(tmp.cleanup)
+        dist = os.path.join(tmp.name, "dist")
+        with mock.patch.object(build, "DIST", dist), contextlib.redirect_stdout(io.StringIO()):
+            build.build()
+        cls.load_pages(dist)
+
+    @unittest.expectedFailure
+    def test_feed_dates_are_valid_rss_dates(self):
+        # BUG: RSS 2.0 requires RFC 822 dates; feed() writes "2026-12-28".
+        for e in ET.fromstring(self.read("feed.xml").encode()).findall(".//pubDate"):
+            email.utils.parsedate_to_datetime(e.text)
+
     def test_missing_indexnow_key_is_created_once_and_kept(self):
         with tempfile.TemporaryDirectory() as src, mock.patch.object(build, "SRC", src), \
                 contextlib.redirect_stdout(io.StringIO()):
             key = build.indexnow_key()
             self.assertRegex(key, r"^[0-9a-f]{32}$")
             self.assertEqual(build.indexnow_key(), key)
-
-    def test_indexnow_key_file_and_robots(self):
-        key = build.indexnow_key()
-        self.assertEqual(self.read(f"{key}.txt"), key)
-        self.assertIn(f"Sitemap: {build.BASE}/sitemap.xml", self.read("robots.txt"))
 
     @unittest.expectedFailure
     def test_rebuild_keeps_the_maskable_icons(self):
@@ -354,21 +375,18 @@ class FullBuild(unittest.TestCase):
         self.assertLessEqual(shipped, built)
 
 
-class ShippedDist(unittest.TestCase):
-    """The committed dist/ is what Cloudflare serves."""
+class ShippedDist(SiteChecks, unittest.TestCase):
+    """The committed dist/ is what Cloudflare serves: an edit to src/ that was
+    never rebuilt, or a page left out of a push, must show up here."""
 
-    def shipped(self, path):
-        with open(os.path.join(ROOT, "dist", path), encoding="utf-8") as f:
-            return f.read()
+    amazon_tag = build.SITE["amazon_tag"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.load_pages(os.path.join(ROOT, "dist"))
 
     def shipped_pages_without(self, marker):
-        dist, missing = os.path.join(ROOT, "dist"), []
-        for d, _dirs, files in os.walk(dist):
-            if "index.html" in files:
-                rel = os.path.relpath(os.path.join(d, "index.html"), dist)
-                if marker not in self.shipped(rel):
-                    missing.append(rel)
-        return missing
+        return sorted(url for url, page in self.pages.items() if marker not in page)
 
     @unittest.expectedFailure
     def test_every_page_has_the_cloudflare_beacon(self):
@@ -387,7 +405,7 @@ class ShippedDist(unittest.TestCase):
     def test_tonight_page_shows_the_same_night_as_the_home_page(self):
         # BUG: bin/daily_update.sh never pushes dist/tonight/index.html.
         def date(path):
-            return re.search(r'class="date">([^<]+)<', self.shipped(path)).group(1)
+            return re.search(r'class="date">([^<]+)<', self.read(path)).group(1)
         self.assertEqual(date("tonight/index.html"), date("index.html"))
 
 
