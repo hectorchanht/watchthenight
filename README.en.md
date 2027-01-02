@@ -7,20 +7,24 @@ star trackers, accessories. Angle: **citizen skywatch** — gear for people who
 want to look at the night sky themselves and capture what they see
 (「自己睇返轉頭」), funneled from realufo.org's audience.
 
-**Status: skeleton, NOT published.** Per PUBLISH RULE, nothing goes live
-(site, social, anywhere) without Hector's explicit OK.
+**Status: live at <https://watchthenight.com/>.** New products and guides need
+Hector's OK before they are merged: everything on `main` is published.
 
 ## Quickstart
 
 ```bash
-cd ~/workspace/sites/skygear
 python3 build.py                    # builds dist/
 AMAZON_TAG=yourtag-20 python3 build.py
 python3 build.py --dump-sql         # INSERTs for the D1 gear_picks table
 ```
 
-`dist/` is the deployable output (commit it to the repo — Cloudflare Pages
-with no build command, same as the globalnewsshorts pattern).
+## Publishing
+
+Change `src/` or `build.py` and push to `main`. The `publish` workflow then runs
+`bin/publish.sh`: it refreshes tonight's sky, rebuilds all of `dist/`, runs the
+tests and commits the result; Cloudflare Pages deploys it. It also runs daily
+just after midnight in Denver. Never edit or push `dist/` from another copy of
+the generator: the next run replaces it with this repo's build.
 
 ## Layout
 

@@ -6,20 +6,23 @@
 定位：**公民觀天（citizen skywatch）**，為想親眼觀看夜空、並記錄所見的人
 提供器材（「自己睇返轉頭」），受眾由 realufo.org 導流而來。
 
-**狀態：skeleton，尚未發佈。** 按 PUBLISH RULE，未經 Hector 明確批准，
-任何內容（網站、社交平台、任何地方）均不得上線。
+**狀態：已上線，<https://watchthenight.com/>。** 新產品及新 guide 須先經
+Hector 批准方可 merge：`main` 上所有內容均會發佈。
 
 ## 快速開始
 
 ```bash
-cd ~/workspace/sites/skygear
 python3 build.py                    # 產生 dist/
 AMAZON_TAG=yourtag-20 python3 build.py
 python3 build.py --dump-sql         # 供 D1 gear_picks table 使用的 INSERT
 ```
 
-`dist/` 是可供 deploy 的輸出（須 commit 至 repo；Cloudflare Pages 不設
-build command，做法與 globalnewsshorts 相同）。
+## 發佈
+
+修改 `src/` 或 `build.py`，push 至 `main` 即可。`publish` workflow 隨即執行
+`bin/publish.sh`：更新當晚夜空資料、重建整個 `dist/`、執行測試並 commit，
+再由 Cloudflare Pages deploy。每日 Denver 午夜後亦會自動執行一次。
+切勿以其他 generator 副本修改或 push `dist/`：下次執行即以本 repo 的 build 取代。
 
 ## 目錄結構
 

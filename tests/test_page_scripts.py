@@ -151,10 +151,7 @@ class Syntax(unittest.TestCase):
                 self.check(getattr(build, name))
         self.check(build.giscus_block())
 
-    @unittest.expectedFailure
     def test_compare_tray_script_parses(self):
-        # BUG: a "+" and a quote are missing before <button class="cmp-clear">,
-        # so the whole script is a SyntaxError and the compare tray never runs.
         self.check(build.COMPARE_TRAY_SCRIPT)
 
 

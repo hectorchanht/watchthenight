@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""bin/*.py, bin/daily_update.sh and the Dawn Gate: what may reach main.
+"""bin/*.py, bin/publish.sh and the Dawn Gate: what may reach main.
 
 No network: push.py gets a fake api() or fake tools, ghpost.py a fake urlopen,
-and daily_update.sh runs in a temp HOME against a fake ghapi that records each call.
+and publish.sh pushes to a local bare repo.
 """
 import base64
 import contextlib
@@ -22,30 +22,6 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
-
-FAKE_GHAPI = '''#!/usr/bin/env python3
-import json, os, sys
-method, path = sys.argv[1:3]
-data = json.loads(sys.argv[4]) if len(sys.argv) > 4 else None
-with open(os.environ["GH_LOG"], "a") as f:
-    f.write(json.dumps([method, path, data]) + "\\n")
-if path.endswith("/git/ref/heads/main"):
-    print(json.dumps({"object": {"sha": "HEAD"}}))
-elif path.endswith("/git/commits/HEAD"):
-    print(json.dumps({"tree": {"sha": "OLDTREE"}}))
-elif path.endswith("/git/blobs") and os.environ.get("GH_FAIL_BLOBS"):
-    print(json.dumps({"message": "Server Error"}))
-elif path.endswith("/git/blobs"):
-    print(json.dumps({"sha": "BLOB"}))
-elif path.endswith("/git/trees"):
-    print(json.dumps({"sha": "NEWTREE"}))
-elif path.endswith("/git/commits"):
-    print(json.dumps({"sha": "NEWCOMMIT"}))
-elif method == "PATCH" and os.environ.get("GH_FAIL_PATCH"):
-    sys.exit("HTTP 422: Update is not a fast forward")
-else:
-    print("{}")
-'''
 
 # Stands in for both ghapi and ghpost.py: reports how it was called.
 ECHO_TOOL = '''#!/usr/bin/env python3
@@ -176,74 +152,100 @@ class GhPost(unittest.TestCase):
         self.assertIn("HTTP 422: not a fast forward", err)
 
 
-@unittest.skipUnless(shutil.which("bash"), "needs bash")
-class DailyUpdate(unittest.TestCase):
-    def run_daily(self, broken=None, **extra_env):
-        tmp = tempfile.TemporaryDirectory(prefix="wtn-daily-")
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+class Publish(unittest.TestCase):
+    """bin/publish.sh against a local bare repo standing in for GitHub."""
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.site, env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="wtn-publish-")
         self.addCleanup(tmp.cleanup)
-        self.site = os.path.join(tmp.name, "workspace", "sites", "skygear")
-        gh = os.path.join(tmp.name, "workspace", "skills", "github-pat", "bin", "ghapi")
-        os.makedirs(self.site)
-        os.makedirs(os.path.dirname(gh))
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(HOME=tmp.name, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+        self.site, self.remote = os.path.join(tmp.name, "site"), os.path.join(tmp.name, "remote.git")
+        for d in ("src", "dist", "bin"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.site, d))
         for f in ("build.py", "tonight.py"):
             shutil.copy(os.path.join(ROOT, f), self.site)
-        shutil.copytree(os.path.join(ROOT, "src"), os.path.join(self.site, "src"))
-        if broken:
-            with open(os.path.join(self.site, broken), "w") as f:
-                f.write("raise SystemExit(1)\n")
-        with open(gh, "w") as f:
-            f.write(FAKE_GHAPI)
-        os.chmod(gh, 0o755)
-        log = os.path.join(tmp.name, "gh.log")
-        res = subprocess.run(
-            ["bash", os.path.join(ROOT, "bin", "daily_update.sh")], capture_output=True, text=True, timeout=120,
-            env={**os.environ, "HOME": tmp.name, "GH_LOG": log, "PYTHONDONTWRITEBYTECODE": "1", **extra_env})
-        if not os.path.exists(log):
-            return res, []
-        with open(log) as f:
-            return res, [json.loads(line) for line in f]
+        # Not the real suite: it would run this test again.
+        self.write("tests/test_structure.py", "")
+        self.write("tests/test_ok.py", "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n")
+        self.git("init", "-q", "--bare", self.remote, cwd=tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.com")
+        self.git("remote", "add", "origin", self.remote)
+        self.commit("start")
 
-    def test_pushes_the_fresh_build_as_one_commit_on_head(self):
-        res, calls = self.run_daily()
+    def write(self, path, text):
+        full = os.path.join(self.site, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        self.git("push", "-q", "origin", "main")
+
+    def publish(self):
+        return subprocess.run(["bash", os.path.join(self.site, "bin", "publish.sh")],
+                              env=self.env, capture_output=True, text=True, timeout=120)
+
+    def main(self, path=None):
+        return self.git("--git-dir", self.remote, *(["show", f"main:{path}"] if path else ["rev-parse", "main"]))
+
+    def test_a_page_from_another_generator_is_replaced(self):
+        for path in ("dist/index.html", "dist/tonight/index.html"):
+            self.write(path, "<p>rendered by an old build.py</p>")
+        self.write("src/tonight.json", json.dumps({**json.loads(self.main("src/tonight.json")), "date": "2026-11-23"}))
+        self.commit("daily: from elsewhere")
+        res = self.publish()
         self.assertEqual(res.returncode, 0, res.stderr)
-        tree = next(c[2] for c in calls if c[1].endswith("/git/trees"))
-        self.assertEqual(tree["base_tree"], "OLDTREE")
-        paths = [e["path"] for e in tree["tree"]]
-        for need in ("dist/index.html", "dist/sitemap.xml", "src/tonight.json"):
-            self.assertIn(need, paths)
-        blobs = [base64.b64decode(c[2]["content"]) for c in calls if c[1].endswith("/git/blobs")]
-        for path, raw in zip(paths, blobs, strict=True):
-            with open(os.path.join(self.site, path), "rb") as f:
-                self.assertEqual(raw, f.read(), path)
-        commit = next(c[2] for c in calls if c[0] == "POST" and c[1].endswith("/git/commits"))
-        self.assertEqual((commit["tree"], commit["parents"]), ("NEWTREE", ["HEAD"]))
-        self.assertEqual(calls[-1][0], "PATCH")
-        self.assertEqual(calls[-1][2], {"sha": "NEWCOMMIT"}, "must stay a fast-forward, never a force push")
+        today = json.loads(self.main("src/tonight.json"))["date"]
+        self.assertNotEqual(today, "2026-11-23")
+        for path in ("dist/index.html", "dist/tonight/index.html"):
+            page = self.main(path)
+            self.assertIn(f'class="date">{today}<', page)
+            self.assertIn("window.DA = {", page)
 
-    def test_failed_blob_upload_never_moves_main(self):
-        res, calls = self.run_daily(GH_FAIL_BLOBS="1")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertNotIn("PATCH", [c[0] for c in calls])
+    def test_a_second_run_pushes_nothing(self):
+        self.assertEqual(self.publish().returncode, 0)
+        head = self.main()
+        res = self.publish()
+        self.assertEqual((res.returncode, self.main()), (0, head), res.stderr)
+        self.assertIn("already current", res.stdout)
 
-    def test_a_failed_step_touches_nothing_on_github(self):
-        for script in ("tonight.py", "build.py"):
-            with self.subTest(script):
-                res, calls = self.run_daily(broken=script)
-                self.assertNotEqual(res.returncode, 0)
-                self.assertEqual(calls, [])
+    def test_a_failed_step_pushes_nothing(self):
+        for path in ("tests/test_ok.py", "tests/test_structure.py", "build.py", "tonight.py"):
+            with self.subTest(path):
+                self.write(path, "raise SystemExit(1)\n")
+                self.write("dist/index.html", "stale")
+                self.commit(f"break {path}")
+                head = self.main()
+                self.assertNotEqual(self.publish().returncode, 0)
+                self.assertEqual(self.main(), head)
 
-    def test_a_rejected_push_is_a_failure_not_a_success_message(self):
-        res, _calls = self.run_daily(GH_FAIL_PATCH="1")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertNotIn("daily update pushed", res.stdout)
+    def test_a_newer_main_is_never_overwritten(self):
+        self.write("dist/index.html", "stale")
+        self.commit("stale")
+        old = self.git("rev-parse", "HEAD")
+        self.write("src/new.txt", "newer")
+        self.commit("newer")
+        head = self.main()
+        self.git("reset", "-q", "--hard", old)
+        self.assertNotEqual(self.publish().returncode, 0)
+        self.assertEqual(self.main(), head)
 
-    @unittest.expectedFailure
-    def test_pushes_the_tonight_page(self):
-        # BUG: /tonight/ says "updated daily", but it is missing from FILES, so
-        # the live page keeps an old date and moon phase.
-        _res, calls = self.run_daily()
-        tree = next(c[2] for c in calls if c[1].endswith("/git/trees"))
-        self.assertIn("dist/tonight/index.html", [e["path"] for e in tree["tree"]])
+    def test_the_workflow_publishes_daily_and_on_every_push(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "publish.yml"), encoding="utf-8") as f:
+            flow = f.read()
+        for need in ("  schedule:\n    - cron:", "  push:\n    branches: [main]", "contents: write", "          bin/publish.sh\n"):
+            self.assertIn(need, flow)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "bin", "daily_update.sh")), "one publisher only")
 
 
 class DawnGate(unittest.TestCase):

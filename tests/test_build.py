@@ -365,14 +365,11 @@ class FullBuild(SiteChecks, unittest.TestCase):
             self.assertRegex(key, r"^[0-9a-f]{32}$")
             self.assertEqual(build.indexnow_key(), key)
 
-    @unittest.expectedFailure
-    def test_rebuild_keeps_the_maskable_icons(self):
-        # BUG: the committed dist/site.webmanifest has two maskable icons that
-        # build() does not know about, so the next full deploy drops them.
-        with open(os.path.join(ROOT, "dist", "site.webmanifest"), encoding="utf-8") as f:
-            shipped = {i["src"] for i in json.load(f)["icons"]}
-        built = {i["src"] for i in json.loads(self.read("site.webmanifest"))["icons"]}
-        self.assertLessEqual(shipped, built)
+    def test_manifest_has_the_maskable_icons_and_their_files(self):
+        icons = json.loads(self.read("site.webmanifest"))["icons"]
+        self.assertEqual([i["sizes"] for i in icons if i.get("purpose") == "maskable"], ["192x192", "512x512"])
+        for i in icons:
+            self.assertTrue(os.path.isfile(self.dist + i["src"]), i["src"])
 
 
 class ShippedDist(SiteChecks, unittest.TestCase):
@@ -388,22 +385,14 @@ class ShippedDist(SiteChecks, unittest.TestCase):
     def shipped_pages_without(self, marker):
         return sorted(url for url, page in self.pages.items() if marker not in page)
 
-    @unittest.expectedFailure
     def test_every_page_has_the_cloudflare_beacon(self):
-        # BUG: only the home page lacks it. The daily job pushes a home page
-        # rendered by an older build.py than the one in this repo.
         self.assertEqual(self.shipped_pages_without("static.cloudflareinsights.com/beacon.min.js"), [])
 
-    @unittest.expectedFailure
     def test_every_page_has_dawn_analytics(self):
-        # BUG: build.py emits Dawn Analytics, but dist/ was never rebuilt with
-        # it, so no shipped page sends any event.
         self.assertIn("window.DA = {", build.ANALYTICS_SCRIPT)
         self.assertEqual(self.shipped_pages_without("window.DA = {"), [])
 
-    @unittest.expectedFailure
     def test_tonight_page_shows_the_same_night_as_the_home_page(self):
-        # BUG: bin/daily_update.sh never pushes dist/tonight/index.html.
         def date(path):
             return re.search(r'class="date">([^<]+)<', self.read(path)).group(1)
         self.assertEqual(date("tonight/index.html"), date("index.html"))

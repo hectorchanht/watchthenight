@@ -37,9 +37,7 @@ class Readme(unittest.TestCase):
         cats, gear = re.search(r"(\d+) category pages, (\d+) product pages", read("README.en.md")).groups()
         self.assertEqual((int(cats), int(gear)), (len(build.CATS), len(build.PRODUCTS)))
 
-    @unittest.expectedFailure
     def test_does_not_say_the_live_site_is_unpublished(self):
-        # DRIFT: watchthenight.com is live and the daily job deploys to it.
         self.assertNotIn("NOT published", read("README.en.md"))
 
     @unittest.expectedFailure
@@ -73,9 +71,7 @@ class Deploy(unittest.TestCase):
         # URL with the home page and status 200 (a soft 404).
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "dist", "404.html")))
 
-    @unittest.expectedFailure
     def test_ci_runs_every_test_file(self):
-        # DRIFT: the workflow runs test_structure.py only.
         flows = os.path.join(ROOT, ".github", "workflows")
         text = "".join(read(".github", "workflows", f) for f in sorted(os.listdir(flows)))
         if "unittest discover -s tests" in text:

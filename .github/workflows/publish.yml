@@ -1,0 +1,43 @@
+# Publishes watchthenight.com: bin/publish.sh rebuilds dist/ from this repo and
+# commits it when it changed. Daily for tonight's sky, and on every push to main
+# so that dist/ always comes from this repo's build.py.
+# A push made with GITHUB_TOKEN starts no new workflow run, so this cannot loop.
+name: publish
+
+on:
+  schedule:
+    - cron: "17 7 * * *"  # just after midnight in Denver, summer and winter
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B -m unittest discover -s tests
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main  # the newest main, also when this run waited in the queue
+      - name: Rebuild, test and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bin/publish.sh

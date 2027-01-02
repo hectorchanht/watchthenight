@@ -203,7 +203,7 @@ function render(){
   document.querySelectorAll('.cmp-add input').forEach(function(cb){ cb.checked=s.indexOf(cb.dataset.slug)>=0; });
   if(s.length>=2){
     var q=s.map(function(x,i){ return 'abc'[i]+'='+encodeURIComponent(x); }).join('&');
-    tray.innerHTML='<span class="muted">'+s.length+' selected</span><a class="btn btn-ic" href="/compare/?'+q+'" aria-label="Compare now" title="Compare now">__CMP_ICON__</a>'<button class="cmp-clear" aria-label="Clear selection">\\u00d7</button>';
+    tray.innerHTML='<span class="muted">'+s.length+' selected</span><a class="btn btn-ic" href="/compare/?'+q+'" aria-label="Compare now" title="Compare now">__CMP_ICON__</a><button class="cmp-clear" aria-label="Clear selection">\\u00d7</button>';
     tray.classList.add('show');
     tray.querySelector('.cmp-clear').addEventListener('click',function(){ set([]); render(); });
   }else{
@@ -1117,6 +1117,7 @@ def build():
     os.makedirs(DIST, exist_ok=True)
     shutil.copy(os.path.join(SRC, "style.css"), os.path.join(DIST, "style.css"))
     for asset in ("logo.png", "og-image.jpg", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
+                  "icon-maskable-192.png", "icon-maskable-512.png",
                   "favicon.ico", "favicon-32x32.png", "favicon-16x16.png"):
         shutil.copy(os.path.join(SRC, "assets", asset), os.path.join(DIST, asset))
     write("site.webmanifest", json.dumps({
@@ -1130,6 +1131,8 @@ def build():
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
             {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+            {"src": "/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+            {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
         ],
     }, indent=2))
     write("index.html", index_page())
