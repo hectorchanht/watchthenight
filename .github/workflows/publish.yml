@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write  # start dawn-gate and read its result
     concurrency:
       group: publish
     steps:
@@ -37,7 +38,14 @@ jobs:
         with:
           ref: main  # the newest main, also when this run waited in the queue
       - name: Rebuild, test and push
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_WORKFLOW: dawn-gate.yml
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bin/publish.sh
+          bin/publish.sh 2>&1 | tee publish.log || {
+            echo "::error::$(tail -n 15 publish.log | tr '\n' '|')"  # readable without signing in
+            exit 1
+          }

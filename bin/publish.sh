@@ -20,5 +20,23 @@ if git diff --cached --quiet; then
   exit 0
 fi
 git commit -q -m "daily: tonight's sky $(date +%F)"
+
+# main accepts a commit from CI only when dawn-gate passed on that very commit:
+# show it on a side branch of its own, run the gate there, then move main to it.
+if [ -n "${GATE_WORKFLOW:-}" ]; then
+  sha=$(git rev-parse HEAD)
+  branch=publish-candidate-$sha
+  git push -q origin "HEAD:refs/heads/$branch"
+  trap 'git push -q origin --delete "$branch" || true' EXIT
+  gh workflow run "$GATE_WORKFLOW" --ref "$branch"
+  result=""
+  for _ in $(seq 1 60); do
+    result=$(gh run list --workflow "$GATE_WORKFLOW" --commit "$sha" --json conclusion --jq '.[0].conclusion // ""')
+    [ -z "$result" ] || break
+    sleep "${GATE_POLL:-5}"
+  done
+  [ "$result" = success ] || { echo "$GATE_WORKFLOW on $sha: ${result:-no result in time}, not published"; exit 1; }
+fi
+
 git push -q origin HEAD:main  # a plain push: never overwrites a newer main
 echo "published: $(git rev-parse HEAD)"

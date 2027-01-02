@@ -164,6 +164,7 @@ class Publish(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="wtn-publish-")
         self.addCleanup(tmp.cleanup)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.pop("GATE_WORKFLOW", None)  # set when this suite runs inside the publish job
         self.env.update(HOME=tmp.name, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         self.site, self.remote = os.path.join(tmp.name, "site"), os.path.join(tmp.name, "remote.git")
         for d in ("src", "dist", "bin"):
@@ -243,9 +244,34 @@ class Publish(unittest.TestCase):
     def test_the_workflow_publishes_daily_and_on_every_push(self):
         with open(os.path.join(ROOT, ".github", "workflows", "publish.yml"), encoding="utf-8") as f:
             flow = f.read()
-        for need in ("  schedule:\n    - cron:", "  push:\n    branches: [main]", "contents: write", "          bin/publish.sh\n"):
+        for need in ("  schedule:\n    - cron:", "  push:\n    branches: [main]", "contents: write", "actions: write",
+                     "GATE_WORKFLOW: dawn-gate.yml", "          bin/publish.sh 2>&1"):
             self.assertIn(need, flow)
         self.assertFalse(os.path.exists(os.path.join(ROOT, "bin", "daily_update.sh")), "one publisher only")
+        with open(os.path.join(ROOT, ".github", "workflows", "dawn-gate.yml"), encoding="utf-8") as f:
+            self.assertIn("  workflow_dispatch:", f.read(), "publish.sh starts it")
+
+    def test_main_moves_only_after_the_gate_passed_on_that_commit(self):
+        fake = os.path.join(self.env["HOME"], "gh")
+        log = fake + ".log"
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> "$GH_LOG"\n[ "$1" = run ] && echo "$GATE_RESULT"\nexit 0\n')
+        os.chmod(fake, 0o755)
+        self.env.update(PATH=self.env["HOME"] + os.pathsep + self.env["PATH"], GH_LOG=log,
+                        GATE_WORKFLOW="dawn-gate.yml", GATE_POLL="0")
+        for result, moves in (("failure", False), ("", False), ("success", True)):
+            with self.subTest(result=result):
+                self.git("fetch", "-q", "origin")
+                self.git("reset", "-q", "--hard", "origin/main")
+                self.write("dist/index.html", f"stale {result}")
+                self.commit("stale")
+                head = self.main()
+                self.env["GATE_RESULT"] = result
+                self.assertEqual(self.publish().returncode == 0, moves)
+                self.assertEqual(self.main() != head, moves)
+                with open(log) as f:
+                    self.assertIn("--commit " + self.git("rev-parse", "HEAD"), f.read())
+                self.assertEqual(self.git("--git-dir", self.remote, "branch", "--list", "publish-candidate*"), "")
 
 
 class DawnGate(unittest.TestCase):
