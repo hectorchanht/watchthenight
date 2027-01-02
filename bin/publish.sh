@@ -38,5 +38,11 @@ if [ -n "${GATE_WORKFLOW:-}" ]; then
   [ "$result" = success ] || { echo "$GATE_WORKFLOW on $sha: ${result:-no result in time}, not published"; exit 1; }
 fi
 
-git push -q origin HEAD:main  # a plain push: never overwrites a newer main
+# A plain push: never overwrites a newer main. Retried, because GitHub may need a
+# moment before branch protection sees the gate's result.
+for try in 1 2 3 4 5 6; do
+  git push -q origin HEAD:main && break
+  [ "$try" -lt 6 ] || exit 1
+  sleep "${GATE_POLL:-10}"
+done
 echo "published: $(git rev-parse HEAD)"

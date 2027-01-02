@@ -165,6 +165,7 @@ class Publish(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.pop("GATE_WORKFLOW", None)  # set when this suite runs inside the publish job
+        self.env["GATE_POLL"] = "0"
         self.env.update(HOME=tmp.name, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         self.site, self.remote = os.path.join(tmp.name, "site"), os.path.join(tmp.name, "remote.git")
         for d in ("src", "dist", "bin"):
@@ -241,6 +242,18 @@ class Publish(unittest.TestCase):
         self.assertNotEqual(self.publish().returncode, 0)
         self.assertEqual(self.main(), head)
 
+    def test_a_push_refused_at_first_is_tried_again(self):
+        self.write("dist/index.html", "stale")
+        self.commit("stale")
+        hook, mark = os.path.join(self.remote, "hooks", "pre-receive"), os.path.join(self.env["HOME"], "refused")
+        with open(hook, "w") as f:
+            f.write(f'#!/bin/sh\n[ -e "{mark}" ] && exit 0\ntouch "{mark}"\nexit 1\n')
+        os.chmod(hook, 0o755)
+        res = self.publish()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(os.path.exists(mark))
+        self.assertEqual(self.main(), self.git("rev-parse", "HEAD"))
+
     def test_the_workflow_publishes_daily_and_on_every_push(self):
         with open(os.path.join(ROOT, ".github", "workflows", "publish.yml"), encoding="utf-8") as f:
             flow = f.read()
@@ -258,7 +271,7 @@ class Publish(unittest.TestCase):
             f.write('#!/bin/sh\necho "$@" >> "$GH_LOG"\n[ "$1" = run ] && echo "$GATE_RESULT"\nexit 0\n')
         os.chmod(fake, 0o755)
         self.env.update(PATH=self.env["HOME"] + os.pathsep + self.env["PATH"], GH_LOG=log,
-                        GATE_WORKFLOW="dawn-gate.yml", GATE_POLL="0")
+                        GATE_WORKFLOW="dawn-gate.yml")
         for result, moves in (("failure", False), ("", False), ("success", True)):
             with self.subTest(result=result):
                 self.git("fetch", "-q", "origin")
