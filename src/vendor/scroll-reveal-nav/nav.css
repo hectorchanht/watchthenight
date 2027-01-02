@@ -1,0 +1,28 @@
+/* @dawn-studio/scroll-reveal-nav — the ONE ROW law.
+   Put .scroll-reveal-nav on the bar; scrollRevealNav() adds .srn-floating.
+   Items inside never wrap; overflow scrolls horizontally. */
+.scroll-reveal-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.scroll-reveal-nav::-webkit-scrollbar { display: none; }
+.scroll-reveal-nav > * { flex: none; white-space: nowrap; }
+/* Floating = pinned to the viewport top for the full reveal. transform is
+   driven 1:1 by the machine while riding away — NO transition, ever. */
+.scroll-reveal-nav.srn-floating {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  will-change: transform;
+}
+.srn-placeholder { flex: none; }

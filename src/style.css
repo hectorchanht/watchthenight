@@ -41,7 +41,9 @@ body {
 a { color: var(--accent); }
 
 /* header */
-header { border-bottom: 1px solid var(--line); background: var(--header-bg); backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 10; }
+/* In the page flow: leaves with the scroll, back on any scroll up (@dawn-studio/scroll-reveal-nav). */
+header.scroll-reveal-nav { height: auto; padding: 0; border-bottom: 1px solid var(--line); background: var(--header-bg); backdrop-filter: blur(8px); }
+header.scroll-reveal-nav > .nav { flex: 1 1 auto; }
 .nav { display: flex; align-items: center; justify-content: space-between; padding: .5rem 1.1rem; gap: 1rem; }
 .logo { font-weight: 800; font-size: 1.02rem; color: var(--text); text-decoration: none; letter-spacing: .02em; display: inline-flex; align-items: center; gap: .5rem; }
 .logo img { width: 28px; height: 28px; border-radius: 7px; display: block; }

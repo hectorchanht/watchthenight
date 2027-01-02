@@ -1,0 +1,46 @@
+{
+  "name": "@dawn-studio/scroll-reveal-nav",
+  "version": "0.1.1",
+  "description": "Dawn Studio scroll chrome: one horizontally-scrollable row that scrolls away naturally on the way down and fully reveals, pinned, on any scroll up. Framework-free; the page scroll moves it, never an animation.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./nav.css": "./nav.css"
+  },
+  "files": [
+    "dist",
+    "nav.css",
+    "README.md"
+  ],
+  "keywords": [
+    "dawn-studio",
+    "header",
+    "nav",
+    "scroll",
+    "quick-return",
+    "ui"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hectorchanht/dawn-scroll-reveal-nav.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

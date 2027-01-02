@@ -48,6 +48,7 @@ if os.path.exists(_tonight_path):
         TONIGHT = json.load(_f)
 DOMAIN = SITE["domain"]
 BASE = f"https://{DOMAIN}"
+NAV_PKG = os.path.join(SRC, "vendor", "scroll-reveal-nav")  # npm package files, unchanged: update from npm, never by hand
 
 # Best-of roundups: explicit pick lists; name/tagline/price render from products.json.
 ROUNDUPS = [
@@ -484,7 +485,7 @@ def page(title, desc, path, body, jsonld=None):
 {jd}
 </head>
 <body>
-<header>
+<header class="scroll-reveal-nav">
   <div class="wrap nav">
     <a class="logo" href="/"><img src="/logo.png" alt="" width="28" height="28"> {esc(SITE['brand'])}</a>
     {THEME_TOGGLE}
@@ -494,6 +495,7 @@ def page(title, desc, path, body, jsonld=None):
 {body}
 </main>
 {FOOTER}
+<script type="module" src="/scroll-reveal-nav.js"></script>
 {THEME_SCRIPT}
 {COMPARE_TRAY_SCRIPT}
 <!-- Cloudflare Web Analytics --><script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{{"token": "589f6786bf174cd6934c47915c9e5de3"}}'></script><!-- End Cloudflare Web Analytics -->
@@ -1115,9 +1117,21 @@ def write(path, content):
         f.write(content)
 
 
+def read_text(*parts):
+    with open(os.path.join(*parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def nav_script():
+    """The shared scroll nav, bound to the page header."""
+    js = read_text(NAV_PKG, "dist", "index.js").replace("//# sourceMappingURL=index.js.map", "").rstrip()
+    return js + "\nscrollRevealNav(document.querySelector('header.scroll-reveal-nav'));\n"
+
+
 def build():
     os.makedirs(DIST, exist_ok=True)
-    shutil.copy(os.path.join(SRC, "style.css"), os.path.join(DIST, "style.css"))
+    write("style.css", read_text(NAV_PKG, "nav.css") + "\n" + read_text(SRC, "style.css"))  # ours last: it wins
+    write("scroll-reveal-nav.js", nav_script())
     for asset in ("logo.png", "og-image.jpg", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
                   "icon-maskable-192.png", "icon-maskable-512.png",
                   "favicon.ico", "favicon-32x32.png", "favicon-16x16.png"):

@@ -5,6 +5,7 @@ theme, comments and analytics behave.
 Runs the real scripts with the real product data in Node's vm module against a
 minimal fake DOM. Skipped when Node is not installed.
 """
+import hashlib
 import json
 import os
 import re
@@ -153,6 +154,57 @@ class Syntax(unittest.TestCase):
 
     def test_compare_tray_script_parses(self):
         self.check(build.COMPARE_TRAY_SCRIPT)
+
+
+# The real nav script with a 50px header, scrolled like a reader.
+# stdin: {script, scroll: [y, ...]}   stdout: after each position {floating, transform, holds}
+#   holds: the placeholder keeps the header's place, so the page never jumps
+NAV = r"""
+const job = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const on = {}, classes = new Set(), holder = {style: {}, remove() {}};
+globalThis.window = {scrollY: 0, addEventListener: (t, f) => { on[t] = f; }, removeEventListener() {}};
+globalThis.requestAnimationFrame = f => f();
+const bar = {offsetHeight: 50, style: {}, after() {}, addEventListener() {}, removeEventListener() {},
+  classList: {toggle: (c, want) => { want ? classes.add(c) : classes.delete(c); }, remove: c => classes.delete(c)}};
+globalThis.document = {createElement: () => holder, querySelector: q => q === 'header.scroll-reveal-nav' ? bar : null};
+import('data:text/javascript,' + encodeURIComponent(job.script)).then(() => {
+  const out = job.scroll.map(y => {
+    window.scrollY = y; on.scroll();
+    return {floating: classes.has('srn-floating'), transform: bar.style.transform || '', holds: holder.style.display === 'block'};
+  });
+  console.log(JSON.stringify(out));
+});
+"""
+
+
+class ScrollNav(unittest.TestCase):
+    """conv-763: the header leaves as you scroll down and is back on any scroll up."""
+
+    def test_header_is_not_pinned_by_the_stylesheet(self):
+        with open(os.path.join(ROOT, "src", "style.css"), encoding="utf-8") as f:
+            css = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+        rules = [body for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+                 if re.search(r"(^|[\s,])header\b[^\s,]*\s*(,|$)", sel.strip())]
+        self.assertTrue(rules)
+        for body in rules:
+            self.assertNotRegex(body, r"position:\s*(sticky|fixed)")
+
+    def test_vendored_package_is_the_published_one(self):
+        # sha256 of the files in the npm tarball 0.1.1: update the copy from npm, never by hand.
+        for name, want in (("nav.css", "6dca0423313002c0d22a7204c34613e5115b8e5d0c83dca0e96519d852a6c572"),
+                           ("dist/index.js", "5bd3c11f6572f18711f7526979ae178c7f584148003ed3dfbcfa528b4e96bf5f")):
+            with self.subTest(name), open(os.path.join(build.NAV_PKG, name), "rb") as f:
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), want)
+
+    @unittest.skipUnless(NODE, "needs node")
+    def test_header_leaves_going_down_and_returns_going_up(self):
+        top, down, up, riding, gone = run_node(NAV, {"script": build.nav_script(), "scroll": [0, 600, 560, 580, 700]})
+        docked = {"floating": False, "transform": "", "holds": False}
+        self.assertEqual(top, docked)
+        self.assertEqual(down, docked)
+        self.assertEqual(up, {"floating": True, "transform": "", "holds": True})
+        self.assertEqual(riding, {"floating": True, "transform": "translateY(-20px)", "holds": True})
+        self.assertEqual(gone, docked)
 
 
 HOSTILE = "<img src=x onerror=alert(1)>"

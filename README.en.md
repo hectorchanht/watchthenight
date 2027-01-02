@@ -31,6 +31,7 @@ the generator: the next run replaces it with this repo's build.
 - `src/site.json` — brand, tagline, categories, domain (**placeholders — rename before launch**)
 - `src/products.json` — product manifest: the build-time source of truth
 - `src/style.css` — dark night-sky theme, mobile-first
+- `src/vendor/scroll-reveal-nav/` — `@dawn-studio/scroll-reveal-nav` 0.1.1 (npm files, never edit by hand): the header leaves with the scroll and is back on any scroll up
 - `src/indexnow.key` — generated on first build (per-host key)
 - `build.py` — static generator
 - `dist/` — generated: index, about, 4 category pages, 6 product pages,

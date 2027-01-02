@@ -1,3 +1,32 @@
+/* @dawn-studio/scroll-reveal-nav — the ONE ROW law.
+   Put .scroll-reveal-nav on the bar; scrollRevealNav() adds .srn-floating.
+   Items inside never wrap; overflow scrolls horizontally. */
+.scroll-reveal-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.scroll-reveal-nav::-webkit-scrollbar { display: none; }
+.scroll-reveal-nav > * { flex: none; white-space: nowrap; }
+/* Floating = pinned to the viewport top for the full reveal. transform is
+   driven 1:1 by the machine while riding away — NO transition, ever. */
+.scroll-reveal-nav.srn-floating {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  will-change: transform;
+}
+.srn-placeholder { flex: none; }
+
 /* Nightwatch — night-sky theme, mobile-first. Dark is default; light via [data-theme="light"]. */
 :root {
   --bg: #05070f;
@@ -41,7 +70,9 @@ body {
 a { color: var(--accent); }
 
 /* header */
-header { border-bottom: 1px solid var(--line); background: var(--header-bg); backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 10; }
+/* In the page flow: leaves with the scroll, back on any scroll up (@dawn-studio/scroll-reveal-nav). */
+header.scroll-reveal-nav { height: auto; padding: 0; border-bottom: 1px solid var(--line); background: var(--header-bg); backdrop-filter: blur(8px); }
+header.scroll-reveal-nav > .nav { flex: 1 1 auto; }
 .nav { display: flex; align-items: center; justify-content: space-between; padding: .5rem 1.1rem; gap: 1rem; }
 .logo { font-weight: 800; font-size: 1.02rem; color: var(--text); text-decoration: none; letter-spacing: .02em; display: inline-flex; align-items: center; gap: .5rem; }
 .logo img { width: 28px; height: 28px; border-radius: 7px; display: block; }

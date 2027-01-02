@@ -269,6 +269,14 @@ class SiteChecks:
                 with self.subTest(page=url, link=link):
                     self.assertTrue(os.path.isfile(self.dist + target))
 
+    def test_every_page_has_the_scrolling_header(self):
+        self.assertEqual(self.read("scroll-reveal-nav.js"), build.nav_script())
+        self.assertIn(".scroll-reveal-nav.srn-floating {", self.read("style.css"))
+        for url, page in self.pages.items():
+            with self.subTest(url):
+                self.assertEqual(page.count('<header class="scroll-reveal-nav">'), 1)
+                self.assertIn('<script type="module" src="/scroll-reveal-nav.js"></script>', page)
+
     def test_no_placeholder_reaches_a_page(self):
         for url, page in self.pages.items():
             with self.subTest(url):

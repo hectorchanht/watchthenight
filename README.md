@@ -29,6 +29,7 @@ python3 build.py --dump-sql         # 供 D1 gear_picks table 使用的 INSERT
 - `src/site.json` — 品牌、tagline、分類、domain（**均為 placeholder，上線前須改名**）
 - `src/products.json` — 產品 manifest：build 時的 source of truth
 - `src/style.css` — 深色夜空主題，mobile-first
+- `src/vendor/scroll-reveal-nav/` — `@dawn-studio/scroll-reveal-nav` 0.1.1（npm 原檔，勿手改）：header 隨捲動離開，向上捲即重現
 - `src/indexnow.key` — 首次 build 時產生（每個 host 各有一條 key）
 - `build.py` — static generator
 - `dist/` — 自動產生：index、about、4 個分類頁、6 個產品頁、
