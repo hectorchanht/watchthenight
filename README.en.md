@@ -20,10 +20,10 @@ python3 build.py --dump-sql         # INSERTs for the D1 gear_picks table
 
 ## Publishing
 
-Change `src/` or `build.py` and push to `main`. The `publish` workflow then runs
-`bin/publish.sh`: it refreshes tonight's sky, rebuilds all of `dist/`, runs the
-tests and commits the result; Cloudflare Pages deploys it. It also runs daily
-just after midnight in Denver. Never edit or push `dist/` from another copy of
+Change `src/` or `build.py` and push to `main`. A scheduled job then runs
+`bin/publish.sh` in a clean clone: it refreshes tonight's sky, rebuilds all of
+`dist/`, runs the tests and pushes the result; Cloudflare Pages deploys it. It
+also runs every day just after midnight in Denver. Never edit or push `dist/` from another copy of
 the generator: the next run replaces it with this repo's build.
 
 ## Layout

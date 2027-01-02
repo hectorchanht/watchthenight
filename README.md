@@ -19,8 +19,8 @@ python3 build.py --dump-sql         # 供 D1 gear_picks table 使用的 INSERT
 
 ## 發佈
 
-修改 `src/` 或 `build.py`，push 至 `main` 即可。`publish` workflow 隨即執行
-`bin/publish.sh`：更新當晚夜空資料、重建整個 `dist/`、執行測試並 commit，
+修改 `src/` 或 `build.py`，push 至 `main` 即可。排程 job 隨即於乾淨 clone 執行
+`bin/publish.sh`：更新當晚夜空資料、重建整個 `dist/`、執行測試並 push，
 再由 Cloudflare Pages deploy。每日 Denver 午夜後亦會自動執行一次。
 切勿以其他 generator 副本修改或 push `dist/`：下次執行即以本 repo 的 build 取代。
 

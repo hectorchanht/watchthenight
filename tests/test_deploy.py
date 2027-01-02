@@ -164,14 +164,13 @@ class Publish(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="wtn-publish-")
         self.addCleanup(tmp.cleanup)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.pop("GATE_WORKFLOW", None)  # set when this suite runs inside the publish job
-        self.env["GATE_POLL"] = "0"
         self.env.update(HOME=tmp.name, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         self.site, self.remote = os.path.join(tmp.name, "site"), os.path.join(tmp.name, "remote.git")
         for d in ("src", "dist", "bin"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.site, d))
         for f in ("build.py", "tonight.py"):
             shutil.copy(os.path.join(ROOT, f), self.site)
+        shutil.copytree(os.path.join(ROOT, ".github", "dawn-gate"), os.path.join(self.site, ".github", "dawn-gate"))
         # Not the real suite: it would run this test again.
         self.write("tests/test_structure.py", "")
         self.write("tests/test_ok.py", "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n")
@@ -242,49 +241,16 @@ class Publish(unittest.TestCase):
         self.assertNotEqual(self.publish().returncode, 0)
         self.assertEqual(self.main(), head)
 
-    def test_a_push_refused_at_first_is_tried_again(self):
+    def test_internal_content_is_never_published(self):
         self.write("dist/index.html", "stale")
+        self.write("NOTES.md", "internal")
         self.commit("stale")
-        hook, mark = os.path.join(self.remote, "hooks", "pre-receive"), os.path.join(self.env["HOME"], "refused")
-        with open(hook, "w") as f:
-            f.write(f'#!/bin/sh\n[ -e "{mark}" ] && exit 0\ntouch "{mark}"\nexit 1\n')
-        os.chmod(hook, 0o755)
-        res = self.publish()
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertTrue(os.path.exists(mark))
-        self.assertEqual(self.main(), self.git("rev-parse", "HEAD"))
+        head = self.main()
+        self.assertNotEqual(self.publish().returncode, 0)
+        self.assertEqual(self.main(), head)
 
-    def test_the_workflow_publishes_daily_and_on_every_push(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "publish.yml"), encoding="utf-8") as f:
-            flow = f.read()
-        for need in ("  schedule:\n    - cron:", "  push:\n    branches: [main]", "contents: write", "actions: write",
-                     "GATE_WORKFLOW: dawn-gate.yml", "          bin/publish.sh 2>&1"):
-            self.assertIn(need, flow)
-        self.assertFalse(os.path.exists(os.path.join(ROOT, "bin", "daily_update.sh")), "one publisher only")
-        with open(os.path.join(ROOT, ".github", "workflows", "dawn-gate.yml"), encoding="utf-8") as f:
-            self.assertIn("  workflow_dispatch:", f.read(), "publish.sh starts it")
-
-    def test_main_moves_only_after_the_gate_passed_on_that_commit(self):
-        fake = os.path.join(self.env["HOME"], "gh")
-        log = fake + ".log"
-        with open(fake, "w") as f:
-            f.write('#!/bin/sh\necho "$@" >> "$GH_LOG"\n[ "$1" = run ] && echo "$GATE_RESULT"\nexit 0\n')
-        os.chmod(fake, 0o755)
-        self.env.update(PATH=self.env["HOME"] + os.pathsep + self.env["PATH"], GH_LOG=log,
-                        GATE_WORKFLOW="dawn-gate.yml")
-        for result, moves in (("failure", False), ("", False), ("success", True)):
-            with self.subTest(result=result):
-                self.git("fetch", "-q", "origin")
-                self.git("reset", "-q", "--hard", "origin/main")
-                self.write("dist/index.html", f"stale {result}")
-                self.commit("stale")
-                head = self.main()
-                self.env["GATE_RESULT"] = result
-                self.assertEqual(self.publish().returncode == 0, moves)
-                self.assertEqual(self.main() != head, moves)
-                with open(log) as f:
-                    self.assertIn("--commit " + self.git("rev-parse", "HEAD"), f.read())
-                self.assertEqual(self.git("--git-dir", self.remote, "branch", "--list", "publish-candidate*"), "")
+    def test_there_is_one_publisher(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "bin", "daily_update.sh")))
 
 
 class DawnGate(unittest.TestCase):

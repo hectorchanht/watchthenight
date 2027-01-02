@@ -7,7 +7,6 @@ name: dawn-gate
 on:
   push:
   pull_request:
-  workflow_dispatch:  # bin/publish.sh asks for it: a GITHUB_TOKEN push starts no run
 
 jobs:
   dawn-gate:
